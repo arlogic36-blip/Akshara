@@ -3,6 +3,7 @@ import type { Script } from "../types";
 import * as si from "./si";
 import * as ta from "./ta";
 import type { Bands, ScoreQuestion } from "./si";
+import { GUIDE_UI, siGuide, type CriterionGuide, type GuideUi } from "./si-guide";
 
 /** One short block of the help dialog: a badge (a step number, or ✕), a title and a few short points. */
 export interface HelpGroup {
@@ -31,7 +32,7 @@ export interface ChoiceGroup {
 }
 
 /**
- * Criteria answered by picking one described option (five levels, or four for counts) instead of 1–10, with the
+ * Criteria answered by picking one described option (five levels, or four for the Tamil counts) instead of 1–10, with the
  * problem-to-criterion table in the help. Sinhala v12 adds "not applicable" and copy_error / unscorable boxes;
  * Tamil v0.5.1.5 adds C7, answered with the number of lines and of affected line gaps.
  */
@@ -54,6 +55,23 @@ export interface ChoiceRubric {
   problemNote: string;
   tieBreaksTitle: string;
   tieBreaks: string[];
+  /**
+   * When set, "look for" opens a side panel with key words, examples and options (Sinhala, from Dec 2026);
+   * when null, it expands the text inline under the criterion as before (Tamil).
+   */
+  guide?: { ui: GuideUi; get: (key: string) => CriterionGuide | null } | null;
+  /** Example pictures for a criterion's help, in the form's language; null when it has none. */
+  examples: (key: string) => ChoiceExamples | null;
+}
+
+/** A criterion's example pictures: a line saying what they are, the pictures, and what to notice. */
+export interface ChoiceExamples {
+  title: string;
+  /** Label for the full-size view of a picture. */
+  enlarge: string;
+  intro: string;
+  items: { src: string; tone: "good" | "weak"; tag: string; small: boolean }[];
+  note: string;
 }
 
 /** Everything the main-study form shows that depends on the script: rubric text, box tags and the form's own wording. */
@@ -176,9 +194,11 @@ const SI: FormRubric = {
     },
     groups: [{ first: "a6a", keys: si.CRITERIA.filter((c) => c.group === "a6").map((c) => c.key), ...si.A6_GROUP }],
     worstFirst: false,
-    na: si.NA_LABEL,
-    copyError: si.COPY_ERROR_Q,
-    unscorable: si.UNSCORABLE_Q,
+    // "Not applicable" removed from the Sinhala form (5 Dec 2026); ratings store an empty notApplicable list.
+    na: null,
+    // Copy-error and unscorable boxes removed from the Sinhala form (5 Dec 2026); ratings store both as false.
+    copyError: null,
+    unscorable: null,
     lineGaps: null,
     required: "(අනිවාර්යයි)",
     withinBand: si.WITHIN_BAND_HOWTO,
@@ -187,6 +207,8 @@ const SI: FormRubric = {
     problemNote: si.PROBLEM_MAP_NOTE,
     tieBreaksTitle: "ඉක්මන් තීරණ",
     tieBreaks: si.TIE_BREAKS,
+    guide: { ui: GUIDE_UI, get: siGuide },
+    examples: () => null,
   },
   issueTags: si.ISSUE_TAGS,
   partsKey: "a1",
@@ -233,7 +255,7 @@ const SI: FormRubric = {
     start: "හරි, ආරම්භ කරමු",
     lookFor: "බලන්න",
     details: "විස්තර",
-    moreFlags: "+ වෙනත් ලකුණු (කියවිය නොහැකි අකුර, පිටපත් කිරීමේ දෝෂ, කපා හැරීම)",
+    moreFlags: "+ වෙනත් ලකුණු (කියවිය නොහැකි අකුර, කපා හැරීම)",
     show: "පෙන්වන්න",
     hide: "සඟවන්න",
     layers: "ස්ථර",
@@ -362,7 +384,23 @@ function taChoices(english: boolean): ChoiceRubric {
     }),
     problemNote: english ? ta.PROBLEM_MAP_NOTE : ta.PROBLEM_MAP_NOTE_TA,
     tieBreaksTitle: english ? "Quick tie-breaks" : "விரைவுத் தீர்வுகள்",
+    guide: null,
     tieBreaks: english ? ta.TIE_BREAKS : ta.TIE_BREAKS_TA,
+    examples: (key) => {
+      const e = ta.EXAMPLES[key];
+      if (!e) return null;
+      const tone = { good: english ? "Stronger" : "சிறந்தது", weak: english ? "Weaker" : "குறையுள்ளது" };
+      return {
+        title: english ? "Examples" : "உதாரணங்கள்",
+        enlarge: english ? "Tap a picture to see it larger." : "பெரிதாகப் பார்க்கப் படத்தைத் தட்டுங்கள்.",
+        intro: english ? e.introEn : e.intro,
+        items: e.items.map((x) => {
+          const label = english ? x.labelEn : x.label;
+          return { src: x.src, tone: x.tone, tag: label ? `${tone[x.tone]} · ${label}` : tone[x.tone], small: !!x.small };
+        }),
+        note: english ? e.noteEn : e.note,
+      };
+    },
   };
 }
 
@@ -427,7 +465,7 @@ const TA: FormRubric = {
     showScan: "படத்தைக் காட்டு",
     hideScan: "படத்தை மறை",
     meaningsShow: "விளக்கங்களுடன் காட்டு",
-    meaningsHide: "பெயர்களை மட்டும் காட்டு",
+    meaningsHide: "மதிப்பீட்டு நிலைப் பெயர்கள் மட்டும்",
     partOf: (i, of) => `பகுதி ${i} / ${of}`,
     problemsWhere: (t) => `ஒரு குறை எந்த அளவுகோலுக்கு உரியது என்று தெரியவில்லையா? கேள்விகளுக்கு மேலே உள்ள “${t}” என்பதைத் திறங்கள்.`,
     weakTitle: "குறைபாடுள்ள பகுதிகள்",
