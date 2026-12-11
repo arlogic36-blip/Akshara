@@ -197,6 +197,13 @@ export interface FormUi {
   breakBody: (rated: number) => string;
   breakContinue: string;
   breakLater: string;
+  /** Required break (lib/breaks.ts): title and text with the minutes, time left, and the line once it is over. */
+  longBreakTitle: (minutes: number) => string;
+  longBreakBody: (rated: number, minutes: number) => string;
+  longBreakLeft: (time: string) => string;
+  longBreakOver: string;
+  /** The answers couldn't be sent (no connection, or the site was updated): try again. */
+  sendFailed: string;
   /** Toast when unsent answers on this paragraph are brought back from this device. */
   draftRestored: string;
   /** "Save & continue later" in the page header, and its dialog. */
@@ -265,8 +272,8 @@ const SI: FormRubric = {
     hideBoxes: "කොටු සඟවන්න",
     opacity: "කොටුවල පැහැදිලිකම",
     drawPrompt: "කුමක් ගැනද? තෝරා, රූපයේ දුර්වල තැන වටා කොටුවක් අඳින්න.",
-    hintDraw: "Move තෝරා රූපය ඇදගෙන යන්න. Zoom කිරීමට + / − බොත්තම් හෝ ඇඟිලි දෙක භාවිත කරන්න.",
-    hintMove: "Zoom කිරීමට + / − බොත්තම් හෝ ඇඟිලි දෙක භාවිත කරන්න; රූපය ඇදගෙන යා හැක.",
+    hintDraw: "Move තෝරා රූපය ඇදගෙන යන්න. Zoom කිරීමට +\u00a0/\u00a0− බොත්තම් හෝ ඇඟිලි දෙක භාවිත කරන්න.",
+    hintMove: "Zoom කිරීමට +\u00a0/\u00a0− බොත්තම් හෝ ඇඟිලි දෙක භාවිත කරන්න; රූපය ඇදගෙන යා හැක.",
     removedAll: "කොටු සියල්ල ඉවත් කළා",
     removedOne: "කොටුව ඉවත් කළා",
     missing: "තවම පිළිතුරු නොදුන්: ",
@@ -314,10 +321,17 @@ const SI: FormRubric = {
     breakBody: (n) => `ඔබ මේ වන විට ඡේද ${n}ක් ඇගයුවා. නැවුම් ඇසකින් බැලීමට, ඉදිරියට යාමට පෙර මිනිත්තු 5–10ක විවේකයක් ගන්න. ඔබ ඉදිරිපත් කළ සියලු පිළිතුරු සුරැකී ඇත.`,
     breakContinue: "ඇගයීම දිගටම කරන්න",
     breakLater: "පසුව දිගටම කරන්නම්",
+    // First draft: a native Sinhala reader must proofread these.
+    longBreakTitle: (m) => `මිනිත්තු ${m}ක විවේකයක් ගන්න`,
+    longBreakBody: (n, m) =>
+      `ඔබ ඡේද ${n}ක් ඇගයුවා. ඔබේ ඇගයීම් නිවැරදිව තබා ගැනීමට, ඉදිරියට යාමට පෙර අවම වශයෙන් මිනිත්තු ${m}ක විවේකයක් ගන්න. ඔබ ඉදිරිපත් කළ සියලු පිළිතුරු සුරැකී ඇත; ඔබට මෙම පිටුව වසා පසුව නැවත පැමිණිය හැක.`,
+    longBreakLeft: (t) => `ඉතිරි කාලය: ${t}`,
+    longBreakOver: "විවේකය අවසන්. ඔබට දැන් ඇගයීම දිගටම කළ හැක.",
+    sendFailed: "පිළිතුරු යැවීමට නොහැකි විය. ඔබේ පිළිතුරු සුරැකී ඇත; අන්තර්ජාල සම්බන්ධතාවය පරීක්ෂා කර නැවත උත්සාහ කරන්න. දිගටම සිදුවේ නම්, පිටුව refresh කරන්න.",
     draftRestored: "මෙම ඡේදයට ඔබ කලින් දුන් පිළිතුරු නැවත ලබා දුන්නා.",
     // First draft: a native Sinhala reader must proofread these.
     saveExit: {
-      button: "සුරකා පසුව දිගටම කරන්න",
+      button: "Save and Continue Later",
       title: "ඔබේ ප්‍රගතිය සුරකා පිටවෙනවාද?",
       bodyLink:
         "ඔබ මෙතෙක් ඉදිරිපත් කළ සියලු පිළිතුරු සුරැකී ඇත. තිරයේ ඇති ඡේදයට දුන් පිළිතුරු මෙම බ්‍රවුසරයේ සුරැකේ. නැවත පැමිණීමට, මෙම උපාංගයේම එම සබැඳිය නැවත විවෘත කරන්න; ඔබ නැවැත්වූ ඡේදයෙන්ම ඉදිරියට යා හැක.",
@@ -496,14 +510,14 @@ const TA: FormRubric = {
   helpGroups: TA_HELP.map(({ code, color, title, points }) => ({ code, color, title, points })),
   hints: {
     move: [
-      { icon: "zoom", text: "அளவை மாற்ற: + / − அல்லது இரு விரல்கள்" },
+      { icon: "zoom", text: "அளவை மாற்ற: +\u00a0/\u00a0− அல்லது இரு விரல்கள்" },
       { icon: "drag", text: "இழுத்து நகர்த்தவும்" },
       { icon: "optional", text: "குறிப்பது கட்டாயமில்லை" },
     ],
     draw: [
       { icon: "draw", text: "இழுத்துப் பெட்டி வரையவும்" },
       { icon: "drag", text: "நகர்த்த, “நகர்த்து” பொத்தானைத் தட்டுங்கள்" },
-      { icon: "zoom", text: "அளவை மாற்ற: + / − அல்லது இரு விரல்கள்" },
+      { icon: "zoom", text: "அளவை மாற்ற: +\u00a0/\u00a0− அல்லது இரு விரல்கள்" },
     ],
   },
   bandHowto: ta.BAND_HOWTO,
@@ -535,8 +549,8 @@ const TA: FormRubric = {
     hideBoxes: "பெட்டிகளை மறை",
     opacity: "பெட்டிகளின் தெளிவு",
     drawPrompt: "எதைப் பற்றி? தேர்ந்தெடுத்து, படத்தில் குறைபாடுள்ள பகுதியைச் சுற்றி ஒரு பெட்டி வரையவும்.",
-    hintDraw: "படத்தை நகர்த்த “நகர்த்து” என்பதைத் தேர்ந்தெடுங்கள். பெரிதாக்க + / − பொத்தான்களை அல்லது இரண்டு விரல்களைப் பயன்படுத்துங்கள்.",
-    hintMove: "கட்டாயமில்லை. பெரிதாக்க + / − பொத்தான்களை அல்லது இரண்டு விரல்களைப் பயன்படுத்தவும்; படத்தை இழுத்து நகர்த்தலாம்.",
+    hintDraw: "படத்தை நகர்த்த “நகர்த்து” பொத்தானைத் தேர்ந்தெடுங்கள். பெரிதாக்க +\u00a0/\u00a0− பொத்தான்களை அல்லது இரண்டு விரல்களைப் பயன்படுத்துங்கள்.",
+    hintMove: "கட்டாயமில்லை. பெரிதாக்க +\u00a0/\u00a0− பொத்தான்களை அல்லது இரண்டு விரல்களைப் பயன்படுத்தவும்; படத்தை இழுத்து நகர்த்தலாம்.",
     removedAll: "எல்லாப் பெட்டிகளும் நீக்கப்பட்டன",
     removedOne: "பெட்டி நீக்கப்பட்டது",
     missing: "இன்னும் பதிலளிக்கவில்லை: ",
@@ -558,7 +572,7 @@ const TA: FormRubric = {
     helpTitle: "மதிப்பிடுவதற்கு முன் படிக்கவும்",
     switchLang: "English",
     start: "சரி, தொடங்குவோம்",
-    lookFor: "கவனிக்க",
+    lookFor: "மேலதிக தகவல்",
     details: "விவரம்",
     moreFlags: "+ வேறு குறிகள் (வாசிக்க இயலாத எழுத்து, நகல் பிழை)",
     show: "காட்டு",
@@ -584,6 +598,13 @@ const TA: FormRubric = {
     breakBody: (n) => `நீங்கள் இதுவரை ${n} பந்திகளை மதிப்பிட்டுள்ளீர்கள். கண்களுக்கு ஓய்வு தர, தொடர்வதற்கு முன் 5–10 நிமிடங்கள் இடைவேளை எடுங்கள். நீங்கள் சமர்ப்பித்த பதில்கள் அனைத்தும் சேமிக்கப்பட்டுள்ளன.`,
     breakContinue: "மதிப்பீட்டைத் தொடருங்கள்",
     breakLater: "பின்னர் தொடர்கிறேன்",
+    // First draft: a native Tamil reader must proofread these.
+    longBreakTitle: (m) => `${m} நிமிட ஓய்வு எடுங்கள்`,
+    longBreakBody: (n, m) =>
+      `நீங்கள் ${n} பந்திகளை மதிப்பிட்டுள்ளீர்கள். உங்கள் மதிப்பீடுகள் துல்லியமாக இருக்க, தொடர்வதற்கு முன் குறைந்தது ${m} நிமிடங்கள் ஓய்வு எடுங்கள். நீங்கள் சமர்ப்பித்த பதில்கள் அனைத்தும் சேமிக்கப்பட்டுள்ளன; இந்தப் பக்கத்தை மூடிவிட்டுப் பின்னர் திரும்பி வரலாம்.`,
+    longBreakLeft: (t) => `மீதமுள்ள நேரம்: ${t}`,
+    longBreakOver: "ஓய்வு முடிந்தது. இப்போது மதிப்பீட்டைத் தொடரலாம்.",
+    sendFailed: "பதில்களை அனுப்ப முடியவில்லை. உங்கள் பதில்கள் சேமிக்கப்பட்டுள்ளன; இணைய இணைப்பைச் சரிபார்த்து மீண்டும் முயலுங்கள். தொடர்ந்து நடந்தால், பக்கத்தை refresh செய்யுங்கள்.",
     draftRestored: "இந்தப் பந்திக்கு நீங்கள் முன்பு அளித்த பதில்கள் மீட்டெடுக்கப்பட்டன.",
     // First draft: a native Tamil reader must proofread these.
     saveExit: {
@@ -605,14 +626,14 @@ const TA_EN: FormRubric = {
   helpGroups: TA_HELP.map(({ code, color, titleEn, pointsEn }) => ({ code, color, title: titleEn, points: pointsEn })),
   hints: {
     move: [
-      { icon: "zoom", text: "Zoom: + / − or pinch" },
+      { icon: "zoom", text: "Zoom: +\u00a0/\u00a0− or pinch" },
       { icon: "drag", text: "Drag to move" },
       { icon: "optional", text: "Marking is optional" },
     ],
     draw: [
       { icon: "draw", text: "Drag to draw a box" },
       { icon: "drag", text: "To move, tap Move" },
-      { icon: "zoom", text: "Zoom: + / − or pinch" },
+      { icon: "zoom", text: "Zoom: +\u00a0/\u00a0− or pinch" },
     ],
   },
   bandHowto: ta.BAND_HOWTO_EN,
@@ -641,8 +662,8 @@ const TA_EN: FormRubric = {
     hideBoxes: "Hide boxes",
     opacity: "Box visibility",
     drawPrompt: "About what? Choose, then draw a box around the weak area on the scan.",
-    hintDraw: "Choose Move to drag the scan. Zoom with the + / − buttons or two fingers.",
-    hintMove: "Optional. Zoom with the + / − buttons or two fingers; you can drag the scan.",
+    hintDraw: "Choose Move to drag the scan. Zoom with the +\u00a0/\u00a0− buttons or two fingers.",
+    hintMove: "Optional. Zoom with the +\u00a0/\u00a0− buttons or two fingers; you can drag the scan.",
     removedAll: "All boxes removed",
     removedOne: "Box removed",
     missing: "Not answered yet: ",
@@ -664,7 +685,7 @@ const TA_EN: FormRubric = {
     helpTitle: "Read before rating",
     switchLang: "தமிழ்",
     start: "OK, let’s start",
-    lookFor: "Look for",
+    lookFor: "More info",
     details: "Details",
     moreFlags: "+ Other marks (illegible letter, copying error)",
     show: "Show",
@@ -690,6 +711,12 @@ const TA_EN: FormRubric = {
     breakBody: (n) => `You have rated ${n} paragraphs so far. Rest your eyes for 5–10 minutes before going on. Everything you submitted is saved.`,
     breakContinue: "Keep rating",
     breakLater: "Continue later",
+    longBreakTitle: (m) => `Take a ${m}-minute break`,
+    longBreakBody: (n, m) =>
+      `You have rated ${n} paragraphs. To keep your ratings reliable, rest for at least ${m} minutes before going on. Everything you submitted is saved; you can close this page and come back.`,
+    longBreakLeft: (t) => `Time left: ${t}`,
+    longBreakOver: "Your break is over. You can keep rating now.",
+    sendFailed: "Your answers couldn't be sent. They are kept on this device; check your connection and try again. If it keeps happening, refresh the page.",
     draftRestored: "Your earlier answers on this paragraph were brought back.",
     saveExit: SAVE_EXIT_EN,
   },

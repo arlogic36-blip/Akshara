@@ -7,6 +7,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CriterionGuidePanel, GuideExamples } from "@/components/CriterionGuidePanel";
 import { useSaveExitText } from "@/components/SaveExitButton";
+import { formatLeft, LONG_BREAK_EVERY, LONG_BREAK_MINUTES } from "@/lib/breaks";
 import { ImageAnnotator, FLAG_STYLE, colorFor, type Box } from "@/components/ImageAnnotator";
 import { ScoreButtons } from "@/components/ScoreButtons";
 import { Badge } from "@/components/ui/badge";
@@ -40,7 +41,10 @@ const FLAG_PREFIX = "flag:";
 type Mark = Region & { uid: number };
 const toRegion = ({ uid, ...r }: Mark): Region => (void uid, r);
 
-/** A break prompt after every this many finished paragraphs (tired eyes drift; see the usability review). */
+/**
+ * A short, optional break prompt after every this many ratings since the rater's last break (tired eyes drift; see
+ * the usability review). The count comes from the server with each saved rating, so it is exact and per rater.
+ */
 export const BREAK_EVERY = 20;
 
 /**
@@ -103,8 +107,8 @@ export function MainRatingForm(props: {
   blockChanged: boolean;
   position: number;
   total: number;
-  /** Paragraphs this rater has finished in the study (for the break prompt). */
-  rated: number;
+  /** End of the rater's required break (lib/breaks.ts), if one was set; the form waits while it runs. */
+  breakUntil: number | null;
   /** Open the instructions on arrival (first paragraph of a form, unless the rater just took the intro tour). */
   openHelp: boolean;
   next: { href: string; imageSrc: string | null };
@@ -180,28 +184,38 @@ export function MainRatingForm(props: {
   const [help, setHelp] = useState(props.openHelp);
   const [overviewOpen, setOverviewOpen] = useState(false);
 
-  // Break prompt: after every BREAK_EVERY finished paragraphs, once per milestone (remembered on this device, so
-  // coming back from the break doesn't show it again).
-  const breakKey = `akshara.break.${props.studyId}`;
-  const [pause, setPause] = useState(false);
+  // Short break prompt: shown right after the rating that reaches a multiple of BREAK_EVERY since the last break
+  // (the paragraph is already saved), before the next one opens. `pause` holds the count for the message.
+  const [pause, setPause] = useState<number | null>(null);
+  const endBreak = () => {
+    setPause(null);
+    next();
+  };
+
+  // Required break: set by the server after every LONG_BREAK_EVERY ratings. Shown on arrival while it runs, or
+  // right after the rating that started it; it can't be closed until the time is up.
+  const [restUntil, setRestUntil] = useState<number | null>(props.breakUntil);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (props.rated === 0 || props.rated % BREAK_EVERY !== 0) return;
-    try {
-      if (localStorage.getItem(breakKey) === String(props.rated)) return;
-    } catch {}
-    setHelp(false);
-    setPause(true);
+    if (restUntil === null) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [restUntil]);
+  // On arrival: a break that has already ended needs no dialog; during one, the instructions wait.
+  useEffect(() => {
+    if (props.breakUntil === null) return;
+    if (props.breakUntil <= Date.now()) setRestUntil(null);
+    else setHelp(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const breakSeen = () => {
-    try {
-      localStorage.setItem(breakKey, String(props.rated));
-    } catch {}
-  };
-  const endBreak = () => {
-    breakSeen();
-    setPause(false);
-    // The time in the prompt (or on the break) isn't time spent on this paragraph.
+  const resting = restUntil !== null;
+  const restOver = resting && now >= restUntil;
+  const endRest = () => {
+    setRestUntil(null);
+    // This paragraph was sent before the break: go on to the next one.
+    if (submitted.current) return next();
+    setBusy(false);
     started.current = Date.now() - elapsedBefore.current;
   };
 
@@ -346,6 +360,8 @@ export function MainRatingForm(props: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, select, [role=combobox]")) return;
+      // A dialog (break, help, overview) is on top: its keys aren't meant for the boxes behind it.
+      if (document.querySelector("[role=dialog]")) return;
       if (e.key === "d" && R.boxTool !== false) setDrawMode((v) => !v);
       if (e.key === "m") setDrawMode(false);
       if (e.key === "Escape") {
@@ -434,20 +450,38 @@ export function MainRatingForm(props: {
     }
     setBusy(true);
     setError(null);
-    const res = await submitRating({
-      assignmentId: props.assignmentId,
-      overall: unscorable ? null : overall,
-      legibility: unscorable ? null : legibility,
-      criterionScores: unscorable ? {} : scores,
-      notApplicable: unscorable ? [] : [...na],
-      copyError,
-      unscorable,
-      unscorableReason: unscorable ? unscorableReason : "",
-      regions: unscorable ? [] : regions.map(toRegion),
-      comment,
-      durationMs: Date.now() - started.current,
-    });
+    let res: Awaited<ReturnType<typeof submitRating>>;
+    try {
+      res = await submitRating({
+        assignmentId: props.assignmentId,
+        overall: unscorable ? null : overall,
+        legibility: unscorable ? null : legibility,
+        criterionScores: unscorable ? {} : scores,
+        notApplicable: unscorable ? [] : [...na],
+        copyError,
+        unscorable,
+        unscorableReason: unscorable ? unscorableReason : "",
+        regions: unscorable ? [] : regions.map(toRegion),
+        comment,
+        durationMs: Date.now() - started.current,
+      });
+    } catch {
+      // No answer from the server (connection lost, or the site was updated while this page was open). The answers
+      // are still kept on this device, so trying again is safe.
+      setBusy(false);
+      return setError(ui.sendFailed);
+    }
+    if (res.alreadyDone) {
+      // Saved earlier (another tab, or a repeated click): nothing to send, just go on.
+      submitted.current = true;
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {}
+      return next();
+    }
     if (res.error) {
+      // Refused because a required break is running: show it; the answers stay on this device for afterwards.
+      if (res.breakUntil) return setRestUntil(res.breakUntil);
       setBusy(false);
       return setError(res.error);
     }
@@ -455,6 +489,9 @@ export function MainRatingForm(props: {
     try {
       localStorage.removeItem(draftKey);
     } catch {}
+    // This rating completed a block: rest first (the form stays disabled until the break is over).
+    if (res.breakUntil) return setRestUntil(res.breakUntil);
+    if (res.sinceBreak && res.sinceBreak % BREAK_EVERY === 0) return setPause(res.sinceBreak);
     next();
   }
 
@@ -853,19 +890,42 @@ export function MainRatingForm(props: {
         </section>
       </aside>
 
-      <Dialog open={pause} onOpenChange={(o) => !o && endBreak()}>
+      <Dialog open={pause !== null} onOpenChange={(o) => !o && endBreak()}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{ui.breakTitle}</DialogTitle>
-            <DialogDescription className="leading-relaxed">{ui.breakBody(props.rated)}</DialogDescription>
+            <DialogDescription className="leading-relaxed">{ui.breakBody(pause ?? BREAK_EVERY)}</DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
             <Button variant="outline" asChild>
-              <Link href="/rate" onClick={breakSeen}>
-                {ui.breakLater}
-              </Link>
+              <Link href="/rate">{ui.breakLater}</Link>
             </Button>
             <Button onClick={endBreak}>{ui.breakContinue}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={resting}>
+        <DialogContent
+          className="sm:max-w-md"
+          showCloseButton={false}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle>{ui.longBreakTitle(LONG_BREAK_MINUTES)}</DialogTitle>
+            <DialogDescription className="leading-relaxed">{ui.longBreakBody(LONG_BREAK_EVERY, LONG_BREAK_MINUTES)}</DialogDescription>
+          </DialogHeader>
+          <p role="timer" aria-live="off" className="rounded-lg bg-muted/60 p-3 text-center text-base font-medium tabular-nums">
+            {restOver ? ui.longBreakOver : ui.longBreakLeft(formatLeft((restUntil ?? now) - now))}
+          </p>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" asChild>
+              <Link href="/rate">{ui.breakLater}</Link>
+            </Button>
+            <Button onClick={endRest} disabled={!restOver}>
+              {ui.breakContinue}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1432,17 +1492,19 @@ function LookForButton(props: { open: boolean; panel: boolean; onClick: () => vo
     <button
       type="button"
       onClick={props.onClick}
-      className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-xs text-primary"
+      className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-primary"
       aria-expanded={props.open}
       aria-haspopup={props.panel ? "dialog" : undefined}
     >
+      {/* A two-word label ("மேலதிக தகவல்", "More info") stacks one word per line, so it takes little width beside the title. */}
       {props.panel ? (
         <>
-          <Info className="size-3.5" aria-hidden /> {props.label}
+          <Info className="size-3.5 shrink-0" aria-hidden /> <span className="w-min text-left leading-tight">{props.label}</span>
         </>
       ) : (
         <>
-          {props.label} <ChevronDown className={cn("size-3.5 transition", props.open && "rotate-180")} />
+          <span className="w-min text-left leading-tight">{props.label}</span>{" "}
+          <ChevronDown className={cn("size-3.5 shrink-0 transition", props.open && "rotate-180")} />
         </>
       )}
     </button>
